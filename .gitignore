@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.env
+synthea-output/
+hapi-cli/
+hapi-data/
+node_modules/
+dist/
+.vscode/
+.idea/
+*.log
+*.db
+.pytest_cache/

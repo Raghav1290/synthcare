@@ -1,0 +1,71 @@
+version: "3.9"
+
+# SynthCare full stack
+#
+# IMPORTANT: Ollama is intentionally NOT containerised — it requires host-level
+# GPU/CPU access. Run it separately BEFORE starting this stack:
+#   ollama serve
+#   ollama pull deepseek-r1:8b   (or llama3.1:8b / mistral:7b)
+#
+# Usage:
+#   1. Generate test data:  cd etl && python generate_test_data.py
+#   2. Start the stack:     docker compose up --build -d
+#   3. Wait ~60s for HAPI FHIR to initialise, then load data:
+#      cd etl && python load_bundles.py --input-dir ../synthea-output/fhir
+#   4. Open http://localhost:3000
+
+services:
+
+  # ── HAPI FHIR JPA Server (H2 embedded DB, R4) ────────────────────────────
+  hapi-fhir:
+    image: hapiproject/hapi:v7.2.0
+    container_name: synthcare-hapi
+    ports:
+      - "8080:8080"
+    environment:
+      spring.datasource.url: jdbc:h2:file:/data/hapi;DB_CLOSE_DELAY=-1;DB_CLOSE_ON_EXIT=FALSE
+      spring.datasource.username: sa
+      spring.datasource.password: ""
+      spring.datasource.driverClassName: org.h2.Driver
+      spring.jpa.properties.hibernate.dialect: ca.uhn.fhir.jpa.model.dialect.HapiFhirH2Dialect
+      hapi.fhir.fhir_version: R4
+      hapi.fhir.allow_multiple_delete: "true"
+      hapi.fhir.reuse_cached_search_results_millis: "-1"
+    volumes:
+      - hapi-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8080/fhir/metadata || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 12
+      start_period: 90s
+
+  # ── Flask backend ─────────────────────────────────────────────────────────
+  backend:
+    build: ./backend
+    container_name: synthcare-backend
+    ports:
+      - "5000:5000"
+    environment:
+      FHIR_BASE_URL: http://hapi-fhir:8080/fhir
+      FHIR_TIMEOUT: "15"
+      # Ollama runs on the host — host.docker.internal resolves on Docker Desktop
+      # On Linux: use host network mode or set this to host IP
+      OLLAMA_BASE_URL: http://host.docker.internal:11434
+      OLLAMA_MODEL: deepseek-r1:8b
+      FLASK_ENV: production
+    depends_on:
+      hapi-fhir:
+        condition: service_healthy
+
+  # ── React frontend (nginx) ────────────────────────────────────────────────
+  frontend:
+    build: ./frontend
+    container_name: synthcare-frontend
+    ports:
+      - "3000:80"
+    depends_on:
+      - backend
+
+volumes:
+  hapi-data:
